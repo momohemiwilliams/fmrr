@@ -171,7 +171,7 @@
                     @endcanany
 
                     @can('user-list')
-                        @php $isUsersActive = request()->is('admin_users*', 'eternal_users*', 'users*', 'deactivated*'); @endphp
+                        @php $isUsersActive = request()->is('admin_users*', 'eternal_users*', 'manage-users*', 'deactivated*'); @endphp
                         <li class="nk-menu-item has-sub {{ $isUsersActive ? 'active current-page' : '' }}">
                             <a href="#" class="nk-menu-link nk-menu-toggle">
                                 <span class="nk-menu-icon"><em class="icon ni ni-users"></em></span>

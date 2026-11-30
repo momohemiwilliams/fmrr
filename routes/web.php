@@ -281,7 +281,13 @@ Route::group(['middleware' => ['auth', 'check.admin']], function () {
     Route::post('/admin/profile/password', [App\Http\Controllers\Admin\ProfileController::class, 'updatePassword'])->name('admin.profile.password');
     
     // User management
-    Route::resource('users', UserController::class);
+    Route::get('manage-users', [UserController::class, 'index'])->name('users.index');
+    Route::get('manage-users/create', [UserController::class, 'create'])->name('users.create');
+    Route::post('manage-users', [UserController::class, 'store'])->name('users.store');
+    Route::get('manage-users/{user}', [UserController::class, 'show'])->name('users.show');
+    Route::get('manage-users/{user}/edit', [UserController::class, 'edit'])->name('users.edit');
+    Route::match(['put', 'patch'], 'manage-users/{user}', [UserController::class, 'update'])->name('users.update');
+    Route::delete('manage-users/{user}', [UserController::class, 'destroy'])->name('users.destroy');
     Route::post('/userstatus/{id}', [UserController::class, 'userstatus'])->name('userStatus');
     Route::post('/userUpdate/{id}', [UserController::class, 'update'])->name('userUpdate');
     Route::get('/admin_users', [UserController::class, 'Adminusers']);

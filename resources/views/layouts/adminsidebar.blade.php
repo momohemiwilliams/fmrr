@@ -48,7 +48,7 @@
 
 
                     {{-- <li>
-                        <a href="{{ url('users') }}" class="waves-effect">
+                        <a href="{{ url('manage-users') }}" class="waves-effect">
                             <i class="fas fa-users"></i>
                             <span class="badge rounded-pill bg-success float-end"></span>
                             <span>Users</span>
