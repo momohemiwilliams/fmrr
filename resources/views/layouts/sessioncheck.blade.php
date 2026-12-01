@@ -1,5 +1,6 @@
 
 
+@auth
 <style>
 #sessionTimeoutModal .modal-content {
     border: none;
@@ -91,28 +92,28 @@
         <p style="font-size: 14px; margin-bottom: 0;">Would you like to extend your session and stay signed in?</p>
       </div>
       <div class="modal-footer">
-        <button type="button" id="logoutNow" class="btn-logout" onclick="event.preventDefault(); document.getElementById('logout-form-modal').submit();">Logout</button>
+        <button type="button" id="logoutNow" class="btn-logout">Logout</button>
         <button type="button" id="continueSession" class="btn-continue">Continue Session</button>
       </div>
     </div>
   </div>
 </div>
-    
-<!-- Hidden logout form for modal -->
-<form id="logout-form-modal" action="{{ route('logout') }}" method="POST" style="display: none;">
-    @csrf
-</form>
-
- 
 
     {{-- Session Timeout Script --}}
     <script>
     document.addEventListener("DOMContentLoaded", function () {
-        let sessionLifetime = {{ \App\Models\SessionSetting::getCurrentTimeout() }} * 60 * 1000; // Database session lifetime
-        let warningTime = 1 * 60 * 1000; 
+        const sessionLifetime = {{ \App\Models\SessionSetting::getCurrentTimeout() }} * 60 * 1000; // Database session lifetime
+        const warningTime = Math.min(1 * 60 * 1000, Math.floor(sessionLifetime / 2));
         let lastActivityTime = Date.now();
-        let minTimeBetweenRefreshes = 30 * 1000; // 30 seconds
+        let expiresAt = lastActivityTime + sessionLifetime;
+        const minTimeBetweenRefreshes = 30 * 1000; // 30 seconds
         let warningTimer, logoutTimer, countdownInterval;
+        let warningShown = false;
+        let isLoggingOut = false;
+
+        function getCsrfToken() {
+            return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}';
+        }
 
         function hideModal() {
             try {
@@ -159,13 +160,29 @@
             }
         }
 
-        function resetTimers() {
+        function clearAllTimers() {
             clearTimeout(warningTimer);
             clearTimeout(logoutTimer);
             clearInterval(countdownInterval);
+        }
+
+        function resetTimers() {
+            // Once the warning is showing or logout has started, ignore incidental activity
+            // so the modal stays put until the user explicitly clicks "Continue Session" or "Logout".
+            if (warningShown || isLoggingOut) {
+                return;
+            }
+
+            const now = Date.now();
+            if (now >= expiresAt) {
+                autoLogout();
+                return;
+            }
+
+            expiresAt = now + sessionLifetime;
+            clearAllTimers();
             hideModal();
-            
-            let now = Date.now();
+
             // Send heartbeat to server to refresh session, throttled to 30 seconds
             if (now - lastActivityTime > minTimeBetweenRefreshes) {
                 lastActivityTime = now;
@@ -173,29 +190,22 @@
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+                        'X-CSRF-TOKEN': getCsrfToken()
                     },
                     credentials: 'same-origin'
                 }).then(response => {
+                    if (isLoggingOut) return;
                     if (response.ok) {
-                        return response.json();
+                        expiresAt = Date.now() + sessionLifetime;
+                        startTimers();
                     } else {
-                        console.warn('Session refresh returned non-ok status:', response.status);
-                        return null;
+                        autoLogout();
                     }
-                }).then(data => {
-                    if (data && data.csrf_token) {
-                        const metaCsrf = document.querySelector('meta[name="csrf-token"]');
-                        if (metaCsrf) metaCsrf.setAttribute('content', data.csrf_token);
-                        document.querySelectorAll('input[name="_token"]').forEach(input => {
-                            input.value = data.csrf_token;
-                        });
-                    }
-                    startTimers();
                 }).catch(error => {
                     console.error('Session refresh failed:', error);
-                    // On error, still start timers to avoid breaking the UI
-                    startTimers();
+                    if (!isLoggingOut) {
+                        startTimers();
+                    }
                 });
             } else {
                 startTimers();
@@ -203,72 +213,98 @@
         }
 
         function startTimers() {
-            warningTimer = setTimeout(showWarning, sessionLifetime - warningTime);
-            logoutTimer = setTimeout(autoLogout, sessionLifetime);
+            if (isLoggingOut) return;
+            clearAllTimers();
+
+            const remaining = expiresAt - Date.now();
+            if (remaining <= 0) {
+                autoLogout();
+                return;
+            }
+
+            if (remaining <= warningTime) {
+                showWarning();
+                logoutTimer = setTimeout(autoLogout, remaining);
+            } else {
+                warningTimer = setTimeout(showWarning, remaining - warningTime);
+                logoutTimer = setTimeout(autoLogout, remaining);
+            }
         }
 
         function showWarning() {
-            let countdown = warningTime / 1000;
+            if (isLoggingOut) return;
+            warningShown = true;
+            clearInterval(countdownInterval);
             showModal();
 
-            document.getElementById('session-countdown').textContent = countdown;
-
-            countdownInterval = setInterval(() => {
-                countdown--;
-                document.getElementById('session-countdown').textContent = countdown;
-                if (countdown <= 0) {
+            const updateCountdown = () => {
+                const secondsLeft = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+                document.getElementById('session-countdown').textContent = secondsLeft;
+                if (secondsLeft <= 0) {
                     clearInterval(countdownInterval);
                     autoLogout();
                 }
-            }, 1000);
+            };
+
+            updateCountdown();
+            countdownInterval = setInterval(updateCountdown, 1000);
         }
 
         function autoLogout() {
-            document.getElementById('logout-form-modal').submit();
+            if (isLoggingOut) return;
+            isLoggingOut = true;
+            warningShown = false;
+            clearAllTimers();
+            window.location.href = '{{ route("logout") }}';
         }
 
+        document.getElementById('logoutNow').addEventListener('click', function (e) {
+            e.preventDefault();
+            autoLogout();
+        });
+
         document.getElementById('continueSession').addEventListener('click', function () {
+            if (isLoggingOut) return;
             // Refresh the session on server and reset timers
             fetch('{{ route("session.refresh") }}', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+                    'X-CSRF-TOKEN': getCsrfToken()
                 },
                 credentials: 'same-origin'
             }).then(response => {
                 if (response.ok) {
-                    return response.json();
+                    // Hide modal and reset timers
+                    warningShown = false;
+                    hideModal();
+                    lastActivityTime = Date.now();
+                    expiresAt = lastActivityTime + sessionLifetime;
+                    startTimers();
                 } else {
-                    console.warn('Session refresh returned non-ok status:', response.status);
-                    return null;
+                    autoLogout();
                 }
-            }).then(data => {
-                if (data && data.csrf_token) {
-                    const metaCsrf = document.querySelector('meta[name="csrf-token"]');
-                    if (metaCsrf) metaCsrf.setAttribute('content', data.csrf_token);
-                    document.querySelectorAll('input[name="_token"]').forEach(input => {
-                        input.value = data.csrf_token;
-                    });
-                }
-                // Hide modal and reset timers
-                hideModal();
-                clearTimeout(warningTimer);
-                clearTimeout(logoutTimer);
-                clearInterval(countdownInterval);
-                lastActivityTime = Date.now();
-                startTimers();
             }).catch(error => {
                 console.error('Session refresh failed:', error);
-                hideModal();
-                startTimers();
+                autoLogout();
             });
         });
 
         ['keydown', 'click', 'mousemove', 'scroll'].forEach(e => document.addEventListener(e, resetTimers));
 
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible' && !isLoggingOut) {
+                if (Date.now() >= expiresAt) {
+                    autoLogout();
+                } else if (warningShown) {
+                    const secondsLeft = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+                    document.getElementById('session-countdown').textContent = secondsLeft;
+                }
+            }
+        });
+
         startTimers();
     });
     </script>
-    @include('layouts.submit_spinner')
+@endauth
 

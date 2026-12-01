@@ -20,17 +20,30 @@ class SessionActivityMiddleware
     public function handle($request, Closure $next)
     {
         // Only track activity for authenticated users
-        if (Auth::check()) {
-            // Update the last activity timestamp
-            Session::put('last_activity', time());
-            
+        if (Auth::check() && !$request->is('logout')) {
             // Get timeout from database settings
             $timeoutMinutes = SessionSetting::getCurrentTimeout();
+            $lastActivity = Session::get('last_activity');
+
+            if ($lastActivity && (time() - $lastActivity) > ($timeoutMinutes * 60)) {
+                Auth::logout();
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+
+                if ($request->expectsJson()) {
+                    return response()->json(['success' => false, 'message' => 'Session expired'], 401);
+                }
+
+                return redirect()->route('login')->with('error', 'Your session has expired due to inactivity. Please log in again.');
+            }
+
+            // Update the last activity timestamp
+            Session::put('last_activity', time());
             $regenerationInterval = max(300, ($timeoutMinutes * 60) / 4); 
             
-            // Regenerate session ID periodically for security on safe, non-AJAX GET requests
+            // Regenerate session ID periodically for security
             $lastRegeneration = Session::get('last_regeneration', 0);
-            if ($request->isMethod('GET') && !$request->ajax() && (time() - $lastRegeneration > $regenerationInterval)) {
+            if (time() - $lastRegeneration > $regenerationInterval) {
                 $request->session()->regenerate();
                 Session::put('last_regeneration', time());
             }
